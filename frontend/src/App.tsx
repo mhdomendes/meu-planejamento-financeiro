@@ -3,12 +3,15 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   CalendarDays,
+  CalendarClock,
   CarFront,
   ChartPie,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
   CircleDollarSign,
+  CircleCheck,
+  CircleX,
   CreditCard,
   Dumbbell,
   GraduationCap,
@@ -25,12 +28,16 @@ import {
   ShoppingBag,
   ShoppingCart,
   Settings,
+  ShieldCheck,
   Sun,
+  Target,
+  TrendingUp,
   Trash2,
   Utensils,
   Wallet,
   Wifi,
   Zap,
+  RefreshCw,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
@@ -722,6 +729,7 @@ function App() {
     { name: "Fundos e metas", icon: Wallet },
     { name: "Configurações", icon: Settings },
     { name: "Investimentos", icon: ChartPie },
+    { name: "Estratégia", icon: Target },
   ];
 
   return (
@@ -874,6 +882,8 @@ function App() {
               onDelete={handleDeleteInvestment}
             />
           )}
+
+          {activePage === "Estratégia" && <InvestmentStrategyPage />}
         </main>
       </div>
     </div>
@@ -896,6 +906,8 @@ function InvestmentsPage({
 }) {
   const [editingInvestment, setEditingInvestment] = useState<Investment | null>(null);
   const [investmentTypeFilter, setInvestmentTypeFilter] = useState<InvestmentType | "all">("all");
+  const [isSimulationOpen, setIsSimulationOpen] = useState(false);
+  const [simulationAmount, setSimulationAmount] = useState("");
 
   const allocation = useMemo(() => {
     const classValues = new Map<InvestmentType, number>();
@@ -984,6 +996,81 @@ function InvestmentsPage({
         : 0,
     };
   }, [allocation.totalValue, filteredInvestments]);
+  const simulation = useMemo(() => {
+    const amount = Number(simulationAmount);
+    const amountInCents = Number.isFinite(amount) && amount > 0
+      ? Math.round(amount * 100)
+      : 0;
+    const belowIdealInvestments = investments.flatMap((investment) => {
+      const value = Number(investment.quantity) * Number(investment.quote_value);
+      const idealPercentage = Number(investment.ideal_percentage);
+      const currentPercentage = allocation.totalValue > 0
+        ? (value / allocation.totalValue) * 100
+        : 0;
+      const deficit = allocation.totalValue > 0
+        ? Math.max(0, (allocation.totalValue * idealPercentage) / 100 - value)
+        : Math.max(0, idealPercentage);
+
+      return currentPercentage < idealPercentage && deficit > 0
+        ? [{ investment, currentPercentage, deficit }]
+        : [];
+    });
+    const totalDeficit = belowIdealInvestments.reduce((total, item) => {
+      return total + (allocation.totalValue > 0
+        ? Math.round(item.deficit * 100)
+        : Number(item.investment.ideal_percentage));
+    }, 0);
+    const totalDeficitInCents = allocation.totalValue > 0
+      ? belowIdealInvestments.reduce((total, item) => total + Math.round(item.deficit * 100), 0)
+      : amountInCents;
+    const allocatedInCents = Math.min(amountInCents, totalDeficitInCents);
+    const weightedAllocations = belowIdealInvestments.map((item) => {
+      const weight = allocation.totalValue > 0
+        ? Math.round(item.deficit * 100)
+        : Number(item.investment.ideal_percentage);
+      const exactAmount = totalDeficit > 0 ? allocatedInCents * (weight / totalDeficit) : 0;
+
+      return {
+        ...item,
+        weight,
+        exactAmount,
+        amountInCents: allocation.totalValue > 0 && allocatedInCents === totalDeficitInCents
+          ? Math.round(item.deficit * 100)
+          : Math.floor(exactAmount),
+      };
+    });
+    let remainingCents = allocatedInCents - weightedAllocations.reduce(
+      (total, item) => total + item.amountInCents,
+      0,
+    );
+    const remainderOrder = [...weightedAllocations].sort(
+      (left, right) => (right.exactAmount - Math.floor(right.exactAmount))
+        - (left.exactAmount - Math.floor(left.exactAmount)),
+    );
+    for (const item of remainderOrder) {
+      if (remainingCents <= 0) break;
+      const capacityInCents = allocation.totalValue > 0
+        ? Math.round(item.deficit * 100)
+        : allocatedInCents;
+      if (item.amountInCents < capacityInCents) {
+        item.amountInCents += 1;
+        remainingCents -= 1;
+      }
+    }
+    const allocations = weightedAllocations
+      .filter((item) => item.amountInCents > 0)
+      .map(({ weight: _weight, exactAmount: _exactAmount, amountInCents, ...item }) => ({
+        ...item,
+        amount: amountInCents / 100,
+      }));
+
+    return {
+      amount: amountInCents / 100,
+      allocations,
+      allocatedAmount: allocatedInCents / 100,
+      unallocatedAmount: Math.max(0, amountInCents - allocatedInCents) / 100,
+    };
+  }, [allocation.totalValue, investments, simulationAmount]);
 
   return (
     <>
@@ -992,119 +1079,6 @@ function InvestmentsPage({
         subtitle="Acompanhe seus ativos e a distribuição da carteira."
       />
 
-      <Card
-        title={editingInvestment ? "Editar ativo" : "Cadastrar ativo"}
-        subtitle="Os valores cadastrados são usados apenas para visualizar a carteira."
-      >
-        <form
-          key={editingInvestment?.id ?? "new-investment"}
-          onSubmit={(event) => {
-            void onSave(event, editingInvestment).then((saved) => {
-              if (saved) setEditingInvestment(null);
-            });
-          }}
-          encType="multipart/form-data"
-          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-        >
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Ticket
-            <input
-              name="ticker"
-              type="text"
-              maxLength={20}
-              required
-              defaultValue={editingInvestment?.ticker}
-              className={inputClass}
-              placeholder="Ex.: PETR4"
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Tipo
-            <select
-              name="type"
-              required
-              defaultValue={editingInvestment?.type ?? "acoes"}
-              className={inputClass}
-            >
-              {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
-                ([type, label]) => <option key={type} value={type}>{label}</option>,
-              )}
-            </select>
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Quantidade
-            <input
-              name="quantity"
-              type="number"
-              min="0"
-              step="0.00000001"
-              required
-              defaultValue={editingInvestment?.quantity}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Valor da cota (R$)
-            <input
-              name="quote_value"
-              type="number"
-              min="0"
-              step="0.0001"
-              required
-              defaultValue={editingInvestment?.quote_value}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            % ideal
-            <input
-              name="ideal_percentage"
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              required
-              defaultValue={editingInvestment?.ideal_percentage}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Logo (opcional)
-            <input
-              name="logo"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              className={inputClass}
-            />
-          </label>
-          {editingInvestment?.logo_url && (
-            <div className="flex items-center gap-3 text-sm text-slate-500 sm:col-span-2 xl:col-span-3">
-              <img
-                src={editingInvestment.logo_url}
-                alt={`Logo de ${editingInvestment.ticker}`}
-                className="size-10 rounded-full border border-slate-200 object-contain p-1"
-              />
-              Selecione uma nova imagem para substituir o logo atual.
-            </div>
-          )}
-          <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3">
-            <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
-              {editingInvestment ? <Pencil size={16} className="mr-1 inline" /> : <Plus size={16} className="mr-1 inline" />}
-              {editingInvestment ? "Salvar edição" : "Adicionar ativo"}
-            </button>
-            {editingInvestment && (
-              <button
-                type="button"
-                onClick={() => setEditingInvestment(null)}
-                className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-            )}
-          </div>
-        </form>
-      </Card>
-
       <Card title="Alocação por classe" subtitle="Distribuição atual comparada com a alocação ideal padrão">
         {loading ? (
           <EmptyState message="Carregando investimentos..." />
@@ -1112,32 +1086,55 @@ function InvestmentsPage({
           <EmptyState message="Cadastre ativos com quantidade e valor de cota para visualizar a alocação." />
         ) : (
           <div className="grid items-center gap-5 md:grid-cols-2">
-            <Suspense fallback={<div className="h-64 animate-pulse rounded-xl bg-slate-100" />}>
+            <Suspense fallback={<div className="h-96 animate-pulse rounded-xl bg-slate-100" />}>
               <InvestmentAllocationChart data={allocation.classes} />
             </Suspense>
             <div className="space-y-4">
               {allocation.classes.map((item) => (
-                <div key={item.type} className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span
-                      className="size-3 shrink-0 rounded-full"
-                      style={{ backgroundColor: item.color }}
-                    />
-                    <span className="truncate text-sm font-medium">{item.name}</span>
-                  </div>
-                  <div className="shrink-0 text-right">
+                <div key={item.type} className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        className="size-3 shrink-0 rounded-full"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="truncate text-sm font-medium">{item.name}</span>
+                    </div>
                     <p className="text-sm font-semibold">{item.percentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</p>
-                    <p className="text-xs text-slate-500">{currency(item.value)}</p>
+                  </div>
+                  <div
+                    role="img"
+                    aria-label={`${item.name}: ${item.percentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% atual; ideal ${item.idealPercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`}
+                    className="relative h-2 overflow-hidden rounded-full bg-slate-100"
+                  >
+                    <span
+                      className={`absolute inset-y-0 left-0 rounded-full ${
+                        item.differencePercentage < 0
+                          ? "bg-red-500"
+                          : item.differencePercentage > 0
+                            ? "bg-blue-600"
+                            : "bg-emerald-500"
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, item.percentage))}%` }}
+                    />
+                    <span
+                      className="absolute inset-y-0 w-0.5 bg-slate-900"
+                      style={{ left: `${item.idealPercentage}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 text-xs text-slate-500">
+                    <span>{currency(item.value)}</span>
+                    <span>Ideal {item.idealPercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</span>
+                  </div>
+                  <div className="text-right">
                     <p className="mt-1 text-xs text-slate-500">
-                      Ideal {item.idealPercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%
-                    </p>
-                    <p className={`text-xs ${
+                      <span className={`${
                       item.differencePercentage < 0
                         ? "font-bold text-red-600"
                         : item.differencePercentage > 0
                           ? "font-medium text-blue-600"
                           : "font-medium text-slate-500"
-                    }`}>
+                      }`}>
                       {
                         item.differencePercentage > 0
                           ? `${item.differencePercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} p.p. acima`
@@ -1145,6 +1142,7 @@ function InvestmentsPage({
                             ? `${Math.abs(item.differencePercentage).toLocaleString("pt-BR", { maximumFractionDigits: 2 })} p.p. abaixo`
                             : "no percentual ideal"
                       }
+                      </span>
                     </p>
                     <p className={`text-xs font-medium ${
                       item.differenceValue > 0
@@ -1162,10 +1160,6 @@ function InvestmentsPage({
                   </div>
                 </div>
               ))}
-              <div className="border-t border-slate-200 pt-3">
-                <p className="text-xs text-slate-500">Valor total da carteira</p>
-                <p className="mt-1 text-lg font-bold">{currency(allocation.totalValue)}</p>
-              </div>
             </div>
           </div>
         )}
@@ -1176,19 +1170,32 @@ function InvestmentsPage({
           <EmptyState message="Nenhum ativo cadastrado." />
         ) : (
           <>
-            <label className="mb-4 flex max-w-xs items-center gap-3 text-sm font-medium text-slate-700">
-              Filtrar por tipo
-              <select
-                value={investmentTypeFilter}
-                onChange={(event) => setInvestmentTypeFilter(event.target.value as InvestmentType | "all")}
-                className={inputClass}
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <label className="flex max-w-xs items-center gap-3 text-sm font-medium text-slate-700">
+                Filtrar por tipo
+                <select
+                  value={investmentTypeFilter}
+                  onChange={(event) => setInvestmentTypeFilter(event.target.value as InvestmentType | "all")}
+                  className={inputClass}
+                >
+                  <option value="all">Todos os tipos</option>
+                  {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
+                    ([type, label]) => <option key={type} value={type}>{label}</option>,
+                  )}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setSimulationAmount("");
+                  setIsSimulationOpen(true);
+                }}
+                className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                <option value="all">Todos os tipos</option>
-                {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
-                  ([type, label]) => <option key={type} value={type}>{label}</option>,
-                )}
-              </select>
-            </label>
+                <CircleDollarSign size={16} className="mr-1 inline" />
+                Simular aporte
+              </button>
+            </div>
             {filteredInvestments.length === 0 ? (
               <EmptyState message="Nenhum ativo encontrado para este tipo." />
             ) : (
@@ -1317,6 +1324,396 @@ function InvestmentsPage({
             )}
           </>
         )}
+      </Card>
+
+      <Card
+        title={editingInvestment ? "Editar ativo" : "Cadastrar ativo"}
+        subtitle="Os valores cadastrados são usados apenas para visualizar a carteira."
+      >
+        <form
+          key={editingInvestment?.id ?? "new-investment"}
+          onSubmit={(event) => {
+            void onSave(event, editingInvestment).then((saved) => {
+              if (saved) setEditingInvestment(null);
+            });
+          }}
+          encType="multipart/form-data"
+          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+        >
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            Ticket
+            <input
+              name="ticker"
+              type="text"
+              maxLength={20}
+              required
+              defaultValue={editingInvestment?.ticker}
+              className={inputClass}
+              placeholder="Ex.: PETR4"
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            Tipo
+            <select
+              name="type"
+              required
+              defaultValue={editingInvestment?.type ?? "acoes"}
+              className={inputClass}
+            >
+              {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
+                ([type, label]) => <option key={type} value={type}>{label}</option>,
+              )}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            Quantidade
+            <input
+              name="quantity"
+              type="number"
+              min="0"
+              step="0.00000001"
+              required
+              defaultValue={editingInvestment?.quantity}
+              className={inputClass}
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            Valor da cota (R$)
+            <input
+              name="quote_value"
+              type="number"
+              min="0"
+              step="0.0001"
+              required
+              defaultValue={editingInvestment?.quote_value}
+              className={inputClass}
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            % ideal
+            <input
+              name="ideal_percentage"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              required
+              defaultValue={editingInvestment?.ideal_percentage}
+              className={inputClass}
+            />
+          </label>
+          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+            Logo (opcional)
+            <input
+              name="logo"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className={inputClass}
+            />
+          </label>
+          {editingInvestment?.logo_url && (
+            <div className="flex items-center gap-3 text-sm text-slate-500 sm:col-span-2 xl:col-span-3">
+              <img
+                src={editingInvestment.logo_url}
+                alt={`Logo de ${editingInvestment.ticker}`}
+                className="size-10 rounded-full border border-slate-200 object-contain p-1"
+              />
+              Selecione uma nova imagem para substituir o logo atual.
+            </div>
+          )}
+          <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3">
+            <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
+              {editingInvestment ? <Pencil size={16} className="mr-1 inline" /> : <Plus size={16} className="mr-1 inline" />}
+              {editingInvestment ? "Salvar edição" : "Adicionar ativo"}
+            </button>
+            {editingInvestment && (
+              <button
+                type="button"
+                onClick={() => setEditingInvestment(null)}
+                className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+            )}
+          </div>
+        </form>
+      </Card>
+
+      {isSimulationOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsSimulationOpen(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="investment-simulation-title"
+            className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="investment-simulation-title" className="text-lg font-bold">
+                  Simular aporte
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  O valor será distribuído proporcionalmente entre os ativos abaixo do ideal.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSimulationOpen(false)}
+                aria-label="Fechar simulação"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+
+            <label className="mt-5 grid gap-1.5 text-sm font-medium text-slate-700">
+              Valor do aporte (R$)
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={simulationAmount}
+                onChange={(event) => setSimulationAmount(event.target.value)}
+                className={inputClass}
+                placeholder="Ex.: 1000,00"
+                autoFocus
+              />
+            </label>
+            <p className="mt-2 text-xs text-slate-500">
+              A simulação considera todos os ativos da carteira e não altera os valores cadastrados.
+            </p>
+
+            {simulation.amount > 0 && (
+              <div className="mt-5 space-y-3">
+                {simulation.allocations.length > 0 ? (
+                  <>
+                    <h3 className="text-sm font-semibold text-slate-800">Distribuição sugerida</h3>
+                    <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                      {simulation.allocations.map(({ investment, amount, currentPercentage }) => (
+                        <div key={investment.id} className="flex items-center justify-between gap-4 p-3">
+                          <div>
+                            <p className="text-sm font-semibold">{investment.ticker}</p>
+                            <p className="text-xs text-slate-500">
+                              {investmentTypeLabels[investment.type]} · atual{" "}
+                              {currentPercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · ideal{" "}
+                              {Number(investment.ideal_percentage).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-sm font-bold text-slate-900">{currency(amount)}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="space-y-1 border-t border-slate-200 pt-3 text-sm">
+                      <p className="flex justify-between gap-4">
+                        <span className="text-slate-600">Alocado</span>
+                        <span className="font-semibold">{currency(simulation.allocatedAmount)}</span>
+                      </p>
+                      {simulation.unallocatedAmount > 0 && (
+                        <p className="flex justify-between gap-4">
+                          <span className="text-slate-600">Sem alocação (déficits cobertos)</span>
+                          <span className="font-semibold">{currency(simulation.unallocatedAmount)}</span>
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+                    Não há ativos abaixo do ideal para receber este aporte.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsSimulationOpen(false)}
+                className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Fechar
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+function InvestmentStrategyPage() {
+  const strategyItems = [
+    "Crescimento de patrimônio",
+    "Longo prazo",
+    "Simples e consistente",
+    "Sem giro desnecessário",
+  ];
+  const allocations = [
+    { name: "Ações BR", percentage: "30%", icon: ChartPie, color: "blue" },
+    { name: "Stocks", percentage: "40%", icon: TrendingUp, color: "violet" },
+    { name: "Caixa", percentage: "20%", icon: ShieldCheck, color: "emerald" },
+    { name: "Cripto", percentage: "10%", icon: CircleDollarSign, color: "amber" },
+  ];
+  const allocationColors = {
+    blue: "bg-blue-50 text-blue-700 ring-blue-100",
+    violet: "bg-violet-50 text-violet-700 ring-violet-100",
+    emerald: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+    amber: "bg-amber-50 text-amber-700 ring-amber-100",
+  };
+
+  return (
+    <>
+      <PageIntro
+        title="Estratégia de investimentos"
+        subtitle="Um guia simples para manter consistência e acompanhar as decisões da carteira."
+      />
+
+      <div className="grid gap-6 xl:grid-cols-5">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-2">
+          <div className="flex items-center gap-3">
+            <span className="flex size-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+              <Target size={22} />
+            </span>
+            <div>
+              <h3 className="font-bold">Objetivo</h3>
+              <p className="text-sm text-slate-500">A direção da carteira</p>
+            </div>
+          </div>
+          <ul className="mt-5 space-y-3">
+            {strategyItems.map((item) => (
+              <li key={item} className="flex items-center gap-3 text-sm text-slate-700">
+                <CircleCheck size={17} className="shrink-0 text-blue-600" />
+                {item}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 xl:col-span-3">
+          <div className="mb-4 flex items-center gap-3">
+            <span className="flex size-11 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+              <ChartPie size={22} />
+            </span>
+            <div>
+              <h3 className="font-bold">Alocação da carteira</h3>
+              <p className="text-sm text-slate-500">Distribuição alvo por classe</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {allocations.map(({ name, percentage, icon: Icon, color }) => (
+              <div key={name} className="rounded-xl border border-slate-200 bg-white p-3">
+                <span className={`mb-3 flex size-9 items-center justify-center rounded-lg ring-1 ${allocationColors[color as keyof typeof allocationColors]}`}>
+                  <Icon size={18} />
+                </span>
+                <p className="text-xs font-medium text-slate-500">{name}</p>
+                <p className="mt-0.5 text-xl font-bold text-slate-900">{percentage}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <Card title="Quantidade de ativos" subtitle="Diversificação sugerida para cada classe">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { title: "Ações", icon: ChartPie, amount: "6 a 8 ações", detail: "3% a 5% cada", tone: "blue" },
+            { title: "Stocks", icon: TrendingUp, amount: "6 a 8 stocks", detail: "4% a 8% cada", tone: "violet" },
+            { title: "Cripto", icon: CircleDollarSign, amount: "Máx. 10–12%", detail: "BTC + ETH", tone: "amber" },
+            { title: "Caixa", icon: ShieldCheck, amount: "2 produtos", detail: "D+0 / D+1", tone: "emerald" },
+          ].map(({ title, icon: Icon, amount, detail, tone }) => (
+            <div key={title} className="flex items-start gap-3 rounded-xl border border-slate-100 p-4">
+              <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${
+                tone === "blue" ? "bg-blue-50 text-blue-700"
+                  : tone === "violet" ? "bg-violet-50 text-violet-700"
+                    : tone === "amber" ? "bg-amber-50 text-amber-700"
+                      : "bg-emerald-50 text-emerald-700"
+              }`}>
+                <Icon size={19} />
+              </span>
+              <div>
+                <h4 className="text-sm font-semibold">{title}</h4>
+                <p className="mt-1 text-sm text-slate-700">{amount}</p>
+                <p className="text-xs text-slate-500">{detail}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card title="Quando comprar" subtitle="Critérios para novos aportes">
+          <ul className="space-y-3">
+            {[
+              "Quando está abaixo do peso",
+              "Quando entrou na carteira recomendada",
+              "Quando o mercado caiu",
+              "Usando aporte",
+            ].map((item) => (
+              <li key={item} className="flex items-center gap-3 text-sm text-slate-700">
+                <CircleCheck size={17} className="shrink-0 text-emerald-600" />
+                {item}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-5 rounded-xl bg-red-50 p-4">
+            <h4 className="flex items-center gap-2 text-sm font-semibold text-red-700">
+              <CircleX size={17} />
+              Evite comprar
+            </h4>
+            <ul className="mt-3 space-y-2 text-sm text-slate-600">
+              <li>Só porque “subiu”</li>
+              <li>Só porque “indicaram”</li>
+              <li>Se virar posição &lt; 2%</li>
+            </ul>
+          </div>
+        </Card>
+
+        <Card title="Quando vender" subtitle="Reavalie a posição quando">
+          <ul className="space-y-3">
+            {[
+              "A tese quebrou",
+              "Há um problema grave",
+              "Ocorreu uma mudança estrutural",
+              "Está abaixo de 2% e perdeu sentido",
+              "Há rebalanceamento estratégico",
+            ].map((item) => (
+              <li key={item} className="flex items-center gap-3 text-sm text-slate-700">
+                <span className="size-2 shrink-0 rounded-full bg-red-400" />
+                {item}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      <Card title="Rebalanceamento" subtitle="Uma rotina para acompanhar a carteira sem excesso de movimentações">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            { period: "Mensal", icon: CalendarDays, action: "Só olhar", detail: "Decidir onde aportar" },
+            { period: "Trimestral", icon: CalendarClock, action: "Máx. 1 troca", detail: "Ajuste leve" },
+            { period: "Anual", icon: RefreshCw, action: "Rebalancear tudo", detail: "Limpar posições pequenas" },
+          ].map(({ period, icon: Icon, action, detail }, index) => (
+            <div key={period} className="relative rounded-xl border border-slate-200 p-4">
+              <div className="flex items-center gap-3">
+                <span className={`flex size-10 items-center justify-center rounded-xl ${
+                  index === 0 ? "bg-blue-50 text-blue-700"
+                    : index === 1 ? "bg-violet-50 text-violet-700"
+                      : "bg-emerald-50 text-emerald-700"
+                }`}>
+                  <Icon size={19} />
+                </span>
+                <div>
+                  <h4 className="text-sm font-semibold">{period}</h4>
+                  <p className="text-sm text-slate-700">{action}</p>
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-slate-500">{detail}</p>
+            </div>
+          ))}
+        </div>
       </Card>
     </>
   );
