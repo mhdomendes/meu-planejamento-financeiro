@@ -1058,17 +1058,34 @@ function InvestmentsPage({
       }
     }
     const allocations = weightedAllocations
-      .filter((item) => item.amountInCents > 0)
-      .map(({ weight: _weight, exactAmount: _exactAmount, amountInCents, ...item }) => ({
-        ...item,
-        amount: amountInCents / 100,
-      }));
+      .map(({ weight: _weight, exactAmount: _exactAmount, amountInCents, ...item }) => {
+        const allocatedBudget = amountInCents / 100;
+        const quoteValue = Number(item.investment.quote_value);
+        const quantityStep = item.investment.type === "btc" || item.investment.type === "stock"
+          ? 0.1
+          : 1;
+        const quantity = quoteValue > 0
+          ? Math.floor((allocatedBudget / quoteValue) / quantityStep + 1e-8) * quantityStep
+          : 0;
+
+        return {
+          ...item,
+          quantity,
+          amount: quantity * quoteValue,
+        };
+      })
+      .filter((item) => item.quantity > 0);
+    const actualAllocatedAmount = allocations.reduce(
+      (total, item) => total + item.amount,
+      0,
+    );
 
     return {
       amount: amountInCents / 100,
       allocations,
-      allocatedAmount: allocatedInCents / 100,
-      unallocatedAmount: Math.max(0, amountInCents - allocatedInCents) / 100,
+      belowIdealCount: belowIdealInvestments.length,
+      allocatedAmount: actualAllocatedAmount,
+      unallocatedAmount: Math.max(0, amountInCents / 100 - actualAllocatedAmount),
     };
   }, [allocation.totalValue, investments, simulationAmount]);
 
@@ -1494,7 +1511,7 @@ function InvestmentsPage({
                   <>
                     <h3 className="text-sm font-semibold text-slate-800">Distribuição sugerida</h3>
                     <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                      {simulation.allocations.map(({ investment, amount, currentPercentage }) => (
+                      {simulation.allocations.map(({ investment, amount, currentPercentage, quantity }) => (
                         <div key={investment.id} className="flex items-center justify-between gap-4 p-3">
                           <div>
                             <p className="text-sm font-semibold">{investment.ticker}</p>
@@ -1502,6 +1519,11 @@ function InvestmentsPage({
                               {investmentTypeLabels[investment.type]} · atual{" "}
                               {currentPercentage.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}% · ideal{" "}
                               {Number(investment.ideal_percentage).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%
+                            </p>
+                            <p className="mt-1 text-xs text-slate-600">
+                              Comprar {quantity.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} un. ×{" "}
+                              lote de {investment.type === "btc" || investment.type === "stock" ? "0,1" : "1"} ·{" "}
+                              {currency(Number(investment.quote_value))} cada
                             </p>
                           </div>
                           <p className="shrink-0 text-sm font-bold text-slate-900">{currency(amount)}</p>
@@ -1515,7 +1537,7 @@ function InvestmentsPage({
                       </p>
                       {simulation.unallocatedAmount > 0 && (
                         <p className="flex justify-between gap-4">
-                          <span className="text-slate-600">Sem alocação (déficits cobertos)</span>
+                          <span className="text-slate-600">Valor restante sem alocação</span>
                           <span className="font-semibold">{currency(simulation.unallocatedAmount)}</span>
                         </p>
                       )}
@@ -1523,7 +1545,9 @@ function InvestmentsPage({
                   </>
                 ) : (
                   <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
-                    Não há ativos abaixo do ideal para receber este aporte.
+                    {simulation.belowIdealCount > 0
+                      ? "O valor do aporte não é suficiente para comprar uma unidade mínima dos ativos abaixo do ideal."
+                      : "Não há ativos abaixo do ideal para receber este aporte."}
                   </p>
                 )}
               </div>
