@@ -1,5 +1,6 @@
 import {
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -32,6 +33,14 @@ export default function DistributionChart({
             {budgets.map((budget) => (
               <Cell key={budget.category} fill={budget.color} />
             ))}
+            <LabelList
+              dataKey="normal_percentage"
+              position="inside"
+              formatter={(value) => `${value}%`}
+              fill="#fff"
+              fontSize={11}
+              fontWeight={700}
+            />
           </Pie>
           <Tooltip formatter={(value) => [`${value}%`, "Renda normal"]} />
         </PieChart>

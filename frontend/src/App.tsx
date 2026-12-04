@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -257,6 +257,14 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmation, setConfirmation] = useState<{
+    message: string;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+
+  function requestConfirmation(message: string): Promise<boolean> {
+    return new Promise((resolve) => setConfirmation({ message, resolve }));
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -538,7 +546,7 @@ function App() {
   }
 
   async function handleDeleteInvestment(investment: Investment) {
-    if (!window.confirm(`Deseja excluir o ativo "${investment.ticker}"?`)) return;
+    if (!(await requestConfirmation(`Deseja excluir o ativo "${investment.ticker}"?`))) return;
 
     setError("");
     setNotice("");
@@ -598,7 +606,7 @@ function App() {
     }
   }
 
-  async function handleCreateGoal(event: FormEvent<HTMLFormElement>) {
+  async function handleCreateGoal(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault();
     setError("");
     setNotice("");
@@ -617,8 +625,10 @@ function App() {
       await loadFunds();
       form.reset();
       setNotice("Meta criada.");
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível criar a meta.");
+      return false;
     }
   }
 
@@ -666,7 +676,7 @@ function App() {
   }
 
   async function handleCompleteGoal(goal: Goal) {
-    if (!window.confirm(`Concluir "${goal.name}" e descontar ${currency(goal.current_amount)} do saldo?`)) return;
+    if (!(await requestConfirmation(`Concluir "${goal.name}" e descontar ${currency(goal.current_amount)} do saldo?`))) return;
 
     setError("");
     setNotice("");
@@ -681,7 +691,7 @@ function App() {
   }
 
   async function handleDeleteGoal(goal: Goal) {
-    if (!window.confirm(`Deseja excluir a meta "${goal.name}"?`)) return;
+    if (!(await requestConfirmation(`Deseja excluir a meta "${goal.name}"?`))) return;
 
     setError("");
     setNotice("");
@@ -821,8 +831,35 @@ function App() {
         </header>
 
         <main className="mx-auto max-w-[1500px] space-y-6 p-5 sm:p-8">
-          {error && <Notice tone="error" message={error} onDismiss={() => setError("")} />}
-          {notice && <Notice tone="success" message={notice} onDismiss={() => setNotice("")} />}
+          {confirmation ? (
+            <PopupDialog
+              tone="confirm"
+              title="Confirmar ação"
+              message={confirmation.message}
+              onDismiss={() => {
+                confirmation.resolve(false);
+                setConfirmation(null);
+              }}
+              onConfirm={() => {
+                confirmation.resolve(true);
+                setConfirmation(null);
+              }}
+            />
+          ) : error ? (
+            <PopupDialog
+              tone="error"
+              title="Não foi possível concluir"
+              message={error}
+              onDismiss={() => setError("")}
+            />
+          ) : notice ? (
+            <PopupDialog
+              tone="success"
+              title="Sucesso"
+              message={notice}
+              onDismiss={() => setNotice("")}
+            />
+          ) : null}
 
           {activePage === "Visão geral" && (
             <Dashboard
@@ -906,6 +943,8 @@ function InvestmentsPage({
   onDelete: (investment: Investment) => void;
 }) {
   const [editingInvestment, setEditingInvestment] = useState<Investment | null>(null);
+  const [isInvestmentFormOpen, setIsInvestmentFormOpen] = useState(false);
+  const [isSavingInvestment, setIsSavingInvestment] = useState(false);
   const [investmentTypeFilter, setInvestmentTypeFilter] = useState<InvestmentType | "all">("all");
   const [isSimulationOpen, setIsSimulationOpen] = useState(false);
   const [simulationAmount, setSimulationAmount] = useState("");
@@ -1090,12 +1129,30 @@ function InvestmentsPage({
     };
   }, [allocation.totalValue, investments, simulationAmount]);
 
+  function closeInvestmentForm() {
+    setIsInvestmentFormOpen(false);
+    setEditingInvestment(null);
+  }
+
   return (
     <>
-      <PageIntro
-        title="Investimentos"
-        subtitle="Acompanhe seus ativos e a distribuição da carteira."
-      />
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <PageIntro
+          title="Investimentos"
+          subtitle="Acompanhe seus ativos e a distribuição da carteira."
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setEditingInvestment(null);
+            setIsInvestmentFormOpen(true);
+          }}
+          className="self-start rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 sm:self-auto"
+        >
+          <Plus size={16} className="mr-1 inline" />
+          Cadastrar ativo
+        </button>
+      </div>
 
       <Card title="Alocação por classe" subtitle="Distribuição atual comparada com a alocação ideal padrão">
         {loading ? (
@@ -1284,7 +1341,10 @@ function InvestmentsPage({
                     <td className="py-3 text-right">
                       <button
                         type="button"
-                        onClick={() => setEditingInvestment(investment)}
+                        onClick={() => {
+                          setEditingInvestment(investment);
+                          setIsInvestmentFormOpen(true);
+                        }}
                         aria-label={`Editar ${investment.ticker}`}
                         className="rounded-lg p-2 text-slate-400 hover:bg-blue-50 hover:text-blue-600"
                       >
@@ -1344,118 +1404,168 @@ function InvestmentsPage({
         )}
       </Card>
 
-      <Card
-        title={editingInvestment ? "Editar ativo" : "Cadastrar ativo"}
-        subtitle="Os valores cadastrados são usados apenas para visualizar a carteira."
-      >
-        <form
-          key={editingInvestment?.id ?? "new-investment"}
-          onSubmit={(event) => {
-            void onSave(event, editingInvestment).then((saved) => {
-              if (saved) setEditingInvestment(null);
-            });
+      {isInvestmentFormOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (!isSavingInvestment && event.target === event.currentTarget) closeInvestmentForm();
           }}
-          encType="multipart/form-data"
-          className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
         >
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Ticket
-            <input
-              name="ticker"
-              type="text"
-              maxLength={20}
-              required
-              defaultValue={editingInvestment?.ticker}
-              className={inputClass}
-              placeholder="Ex.: PETR4"
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Tipo
-            <select
-              name="type"
-              required
-              defaultValue={editingInvestment?.type ?? "acoes"}
-              className={inputClass}
-            >
-              {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
-                ([type, label]) => <option key={type} value={type}>{label}</option>,
-              )}
-            </select>
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Quantidade
-            <input
-              name="quantity"
-              type="number"
-              min="0"
-              step="0.00000001"
-              required
-              defaultValue={editingInvestment?.quantity}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Valor da cota (R$)
-            <input
-              name="quote_value"
-              type="number"
-              min="0"
-              step="0.0001"
-              required
-              defaultValue={editingInvestment?.quote_value}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            % ideal
-            <input
-              name="ideal_percentage"
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              required
-              defaultValue={editingInvestment?.ideal_percentage}
-              className={inputClass}
-            />
-          </label>
-          <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-            Logo (opcional)
-            <input
-              name="logo"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
-              className={inputClass}
-            />
-          </label>
-          {editingInvestment?.logo_url && (
-            <div className="flex items-center gap-3 text-sm text-slate-500 sm:col-span-2 xl:col-span-3">
-              <img
-                src={editingInvestment.logo_url}
-                alt={`Logo de ${editingInvestment.ticker}`}
-                className="size-10 rounded-full border border-slate-200 object-contain p-1"
-              />
-              Selecione uma nova imagem para substituir o logo atual.
-            </div>
-          )}
-          <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3">
-            <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
-              {editingInvestment ? <Pencil size={16} className="mr-1 inline" /> : <Plus size={16} className="mr-1 inline" />}
-              {editingInvestment ? "Salvar edição" : "Adicionar ativo"}
-            </button>
-            {editingInvestment && (
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="investment-form-title"
+            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xl sm:p-6"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="investment-form-title" className="font-bold">
+                  {editingInvestment ? "Editar ativo" : "Cadastrar ativo"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Os valores cadastrados são usados apenas para visualizar a carteira.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setEditingInvestment(null)}
-                className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+                onClick={closeInvestmentForm}
+                disabled={isSavingInvestment}
+                aria-label="Fechar formulário do ativo"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-70"
               >
-                Cancelar
+                <span aria-hidden="true">×</span>
               </button>
-            )}
-          </div>
-        </form>
-      </Card>
+            </div>
+            <form
+              key={editingInvestment?.id ?? "new-investment"}
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (isSavingInvestment) return;
+                setIsSavingInvestment(true);
+                try {
+                  if (await onSave(event, editingInvestment)) closeInvestmentForm();
+                } finally {
+                  setIsSavingInvestment(false);
+                }
+              }}
+              encType="multipart/form-data"
+              className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+            >
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Ticket
+                <input
+                  name="ticker"
+                  type="text"
+                  maxLength={20}
+                  required
+                  defaultValue={editingInvestment?.ticker}
+                  className={inputClass}
+                  placeholder="Ex.: PETR4"
+                  disabled={isSavingInvestment}
+                  autoFocus
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Tipo
+                <select
+                  name="type"
+                  required
+                  defaultValue={editingInvestment?.type ?? "acoes"}
+                  className={inputClass}
+                  disabled={isSavingInvestment}
+                >
+                  {(Object.entries(investmentTypeLabels) as [InvestmentType, string][]).map(
+                    ([type, label]) => <option key={type} value={type}>{label}</option>,
+                  )}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Quantidade
+                <input
+                  name="quantity"
+                  type="number"
+                  min="0"
+                  step="0.00000001"
+                  required
+                  defaultValue={editingInvestment?.quantity}
+                  className={inputClass}
+                  disabled={isSavingInvestment}
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Valor da cota (R$)
+                <input
+                  name="quote_value"
+                  type="number"
+                  min="0"
+                  step="0.0001"
+                  required
+                  defaultValue={editingInvestment?.quote_value}
+                  className={inputClass}
+                  disabled={isSavingInvestment}
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                % ideal
+                <input
+                  name="ideal_percentage"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  required
+                  defaultValue={editingInvestment?.ideal_percentage}
+                  className={inputClass}
+                  disabled={isSavingInvestment}
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Logo (opcional)
+                <input
+                  name="logo"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className={inputClass}
+                  disabled={isSavingInvestment}
+                />
+              </label>
+              {editingInvestment?.logo_url && (
+                <div className="flex items-center gap-3 text-sm text-slate-500 sm:col-span-2 xl:col-span-3">
+                  <img
+                    src={editingInvestment.logo_url}
+                    alt={`Logo de ${editingInvestment.ticker}`}
+                    className="size-10 rounded-full border border-slate-200 object-contain p-1"
+                  />
+                  Selecione uma nova imagem para substituir o logo atual.
+                </div>
+              )}
+              <div className="flex items-end gap-2 sm:col-span-2 xl:col-span-3">
+                <button
+                  disabled={isSavingInvestment}
+                  className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {isSavingInvestment ? (
+                    <RefreshCw size={16} className="mr-1 inline animate-spin" aria-hidden="true" />
+                  ) : editingInvestment ? (
+                    <Pencil size={16} className="mr-1 inline" />
+                  ) : (
+                    <Plus size={16} className="mr-1 inline" />
+                  )}
+                  {isSavingInvestment ? "Salvando..." : editingInvestment ? "Salvar edição" : "Adicionar ativo"}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeInvestmentForm}
+                  disabled={isSavingInvestment}
+                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  Fechar
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {isSimulationOpen && (
         <div
@@ -1770,6 +1880,7 @@ function Dashboard({
   onNavigate: (page: string) => void;
 }) {
   const [editingPlan, setEditingPlan] = useState(false);
+  const [isSavingPlan, setIsSavingPlan] = useState(false);
 
   return (
     <>
@@ -1792,7 +1903,7 @@ function Dashboard({
         </p>
       )}
 
-      {plan && !editingPlan && (
+      {plan && (
         <button
           type="button"
           onClick={() => setEditingPlan(true)}
@@ -1802,45 +1913,88 @@ function Dashboard({
         </button>
       )}
       {plan && editingPlan && (
-        <Card title="Editar planejamento do mês" subtitle={monthLabel}>
-          <form
-            onSubmit={async (event) => {
-              if (await onUpdatePlan(event)) setEditingPlan(false);
-            }}
-            className="grid gap-4 sm:grid-cols-3"
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (!isSavingPlan && event.target === event.currentTarget) setEditingPlan(false);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="monthly-plan-edit-title"
+            className="w-full max-w-3xl rounded-2xl bg-white p-5 shadow-xl sm:p-6"
           >
-            <Field
-              label="Renda normal"
-              name="normal_income"
-              type="number"
-              min="0"
-              step="0.01"
-              defaultValue={plan.normal_income}
-              required
-            />
-            <Field
-              label="Renda extra"
-              name="extra_income"
-              type="number"
-              min="0"
-              step="0.01"
-              defaultValue={plan.extra_income}
-              required
-            />
-            <div className="flex items-end gap-2">
-              <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
-                Salvar alterações
-              </button>
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="monthly-plan-edit-title" className="font-bold">
+                  Editar planejamento do mês
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">{monthLabel}</p>
+              </div>
               <button
                 type="button"
                 onClick={() => setEditingPlan(false)}
-                className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                disabled={isSavingPlan}
+                aria-label="Fechar edição do planejamento"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
-                Cancelar
+                <span aria-hidden="true">×</span>
               </button>
             </div>
-          </form>
-        </Card>
+            <form
+              onSubmit={async (event) => {
+                if (isSavingPlan) return;
+                setIsSavingPlan(true);
+                try {
+                  if (await onUpdatePlan(event)) setEditingPlan(false);
+                } finally {
+                  setIsSavingPlan(false);
+                }
+              }}
+              className="grid gap-4 sm:grid-cols-3"
+            >
+              <Field
+                label="Renda normal"
+                name="normal_income"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={plan.normal_income}
+                required
+                autoFocus
+                disabled={isSavingPlan}
+              />
+              <Field
+                label="Renda extra"
+                name="extra_income"
+                type="number"
+                min="0"
+                step="0.01"
+                defaultValue={plan.extra_income}
+                required
+                disabled={isSavingPlan}
+              />
+              <div className="flex items-end gap-2">
+                <button
+                  disabled={isSavingPlan}
+                  className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {isSavingPlan && <RefreshCw size={16} className="mr-2 inline animate-spin" aria-hidden="true" />}
+                  {isSavingPlan ? "Salvando..." : "Salvar"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingPlan(false)}
+                  disabled={isSavingPlan}
+                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  Fechar
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
 
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -2043,11 +2197,11 @@ function ExpensesPage({
   onTogglePaid: (expense: Expense, paid: boolean) => Promise<void>;
 }) {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [isExpenseFormOpen, setIsExpenseFormOpen] = useState(false);
+  const [isSavingExpense, setIsSavingExpense] = useState(false);
   const [recurrenceType, setRecurrenceType] = useState<Expense["recurrence_type"]>("none");
   const [updatingPaidIds, setUpdatingPaidIds] = useState<Set<number>>(() => new Set());
   const [expenseSearch, setExpenseSearch] = useState("");
-  const expenseFormRef = useRef<HTMLFormElement>(null);
-  const expenseCardRef = useRef<HTMLDivElement>(null);
   const filteredExpenses = useMemo(() => {
     const query = expenseSearch.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     if (!query) return expenses;
@@ -2079,47 +2233,86 @@ function ExpensesPage({
   function startEditing(expense: Expense) {
     setEditingExpense(expense);
     setRecurrenceType(expense.recurrence_type);
+    setIsExpenseFormOpen(true);
+  }
+
+  function startCreating() {
+    setEditingExpense(null);
+    setRecurrenceType("none");
+    setIsExpenseFormOpen(true);
   }
 
   function cancelEditing() {
     setEditingExpense(null);
     setRecurrenceType("none");
+    setIsExpenseFormOpen(false);
   }
-
-  useEffect(() => {
-    if (!editingExpense) return;
-
-    expenseCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    expenseFormRef.current?.querySelector<HTMLInputElement>('[name="description"]')?.focus({
-      preventScroll: true,
-    });
-  }, [editingExpense]);
 
   return (
     <>
-      <PageIntro title="Despesas" subtitle={`Lançamentos de ${monthLabel}`} />
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <PageIntro title="Despesas" subtitle={`Lançamentos de ${monthLabel}`} />
+        {plan && (
+          <button
+            type="button"
+            onClick={startCreating}
+            className="self-start rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 sm:self-auto"
+          >
+            <Plus size={16} className="mr-1 inline" />
+            Nova despesa
+          </button>
+        )}
+      </div>
       {!plan ? (
         <EmptyState message="Crie o planejamento mensal antes de lançar despesas." />
-      ) : (
-        <div ref={expenseCardRef} className="scroll-mt-28">
-          <Card
-            title={editingExpense ? "Editar despesa" : "Nova despesa"}
-            subtitle={
-              editingExpense && editingExpense.recurrence_type !== "none"
-                ? "A edição também será aplicada às próximas ocorrências da série."
-                : editingExpense
-                  ? "Atualize os dados deste lançamento."
-                  : "O lançamento será vinculado ao orçamento da categoria"
-            }
+      ) : null}
+      {plan && isExpenseFormOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (!isSavingExpense && event.target === event.currentTarget) cancelEditing();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="expense-form-title"
+            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xl sm:p-6"
           >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="expense-form-title" className="font-bold">
+                  {editingExpense ? "Editar despesa" : "Nova despesa"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {editingExpense && editingExpense.recurrence_type !== "none"
+                    ? "A edição também será aplicada às próximas ocorrências da série."
+                    : editingExpense
+                      ? "Atualize os dados deste lançamento."
+                      : "O lançamento será vinculado ao orçamento da categoria"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cancelEditing}
+                disabled={isSavingExpense}
+                aria-label="Fechar formulário de despesa"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
             <form
-              ref={expenseFormRef}
               key={editingExpense?.id ?? "new-expense"}
-              onSubmit={(event) => {
+              onSubmit={async (event) => {
                 event.preventDefault();
-                void onSave(event, editingExpense).then((saved) => {
-                  if (saved) cancelEditing();
-                });
+                if (isSavingExpense) return;
+                setIsSavingExpense(true);
+                try {
+                  if (await onSave(event, editingExpense)) cancelEditing();
+                } finally {
+                  setIsSavingExpense(false);
+                }
               }}
               className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"
             >
@@ -2129,6 +2322,8 @@ function ExpensesPage({
               required
               maxLength={255}
               defaultValue={editingExpense?.description}
+              disabled={isSavingExpense}
+              autoFocus
             />
             <label className="grid gap-1.5 text-sm font-medium text-slate-700">
               Categoria
@@ -2137,6 +2332,7 @@ function ExpensesPage({
                 required
                 className={inputClass}
                 defaultValue={editingExpense?.category_id ?? availableCategories[0]?.id}
+                disabled={isSavingExpense}
               >
                 {availableCategories.map((category) => (
                   <option key={category.id} value={category.id}>{category.name}</option>
@@ -2151,6 +2347,7 @@ function ExpensesPage({
               step="0.01"
               required
               defaultValue={editingExpense?.amount}
+              disabled={isSavingExpense}
             />
             <label className="grid gap-1.5 text-sm font-medium text-slate-700">
               Tipo de lançamento
@@ -2158,6 +2355,7 @@ function ExpensesPage({
                 name="recurrence_type"
                 className={inputClass}
                 value={recurrenceType}
+                disabled={isSavingExpense}
                 onChange={(event) => setRecurrenceType(event.target.value as Expense["recurrence_type"])}
               >
                 <option value="none">Não recorrente</option>
@@ -2171,6 +2369,7 @@ function ExpensesPage({
                 name="payment_method"
                 className={inputClass}
                 defaultValue={editingExpense?.payment_method ?? "pix"}
+                disabled={isSavingExpense}
               >
                 <option value="pix">PIX</option>
                 <option value="credit_card">Cartão de Crédito</option>
@@ -2183,6 +2382,7 @@ function ExpensesPage({
                   name="repeat_every_months"
                   className={inputClass}
                   defaultValue={editingExpense?.repeat_every_months ?? 1}
+                  disabled={isSavingExpense}
                 >
                   <option value="1">Mensal</option>
                   <option value="3">A cada três meses</option>
@@ -2199,21 +2399,34 @@ function ExpensesPage({
                 step="1"
                 required
                 defaultValue={editingExpense?.installments_total ?? 2}
+                disabled={isSavingExpense}
               />
             )}
             <div className="flex items-end gap-2">
-              <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700">
-                {editingExpense ? <Pencil size={16} className="mr-1 inline" /> : <Plus size={16} className="mr-1 inline" />}
-                {editingExpense ? "Salvar edição" : "Adicionar despesa"}
+              <button
+                disabled={isSavingExpense}
+                className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {isSavingExpense ? (
+                  <RefreshCw size={16} className="mr-1 inline animate-spin" aria-hidden="true" />
+                ) : editingExpense ? (
+                  <Pencil size={16} className="mr-1 inline" />
+                ) : (
+                  <Plus size={16} className="mr-1 inline" />
+                )}
+                {isSavingExpense ? "Salvando..." : editingExpense ? "Salvar edição" : "Adicionar"}
               </button>
-              {editingExpense && (
-                <button type="button" onClick={cancelEditing} className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">
-                  Cancelar
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={cancelEditing}
+                disabled={isSavingExpense}
+                className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                Fechar
+              </button>
             </div>
             </form>
-          </Card>
+          </section>
         </div>
       )}
 
@@ -2364,7 +2577,7 @@ function FundsPage({
 }: {
   funds: Fund[];
   onMovement: (event: FormEvent<HTMLFormElement>, fund: Fund) => void;
-  onCreateGoal: (event: FormEvent<HTMLFormElement>) => void;
+  onCreateGoal: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onUpdateGoal: (event: FormEvent<HTMLFormElement>, goal: Goal) => Promise<boolean>;
   onChangeGoalPriority: (goal: Goal, priority: number) => void;
   onCompleteGoal: (goal: Goal) => void;
@@ -2372,56 +2585,39 @@ function FundsPage({
 }) {
   const [goalFundId, setGoalFundId] = useState<number | null>(null);
   const [editingGoalId, setEditingGoalId] = useState<number | null>(null);
+  const [isGoalFormOpen, setIsGoalFormOpen] = useState(false);
+  const [isSavingGoal, setIsSavingGoal] = useState(false);
   const selectedGoalFund = funds.find((fund) => fund.id === goalFundId) ?? funds[0];
+  const editingGoal = funds.flatMap((fund) => fund.goals).find((goal) => goal.id === editingGoalId);
+  const editingGoalFund = funds.find((fund) => fund.goals.some((goal) => goal.id === editingGoalId));
   const activeGoals = funds.flatMap((fund) => fund.goals.filter((goal) => goal.active));
+
+  function closeGoalForm() {
+    setIsGoalFormOpen(false);
+    setEditingGoalId(null);
+  }
 
   return (
     <>
-      <PageIntro title="Fundos e metas" subtitle="Organize saldos, depósitos e objetivos de compra." />
-      <section>
-        <Card title="Criar meta" subtitle="Cada meta acompanha depósitos e resgates próprios">
-          {funds.length === 0 ? <EmptyState message="Crie um fundo antes de cadastrar uma meta." /> : (
-            <form onSubmit={onCreateGoal} encType="multipart/form-data" className="grid gap-4 sm:grid-cols-2">
-              <Field label="Nome da meta" name="name" required maxLength={255} />
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                Fundo
-                <select
-                  name="balance_account_id"
-                  required
-                  className={inputClass}
-                  value={selectedGoalFund?.id ?? ""}
-                  onChange={(event) => setGoalFundId(Number(event.target.value))}
-                >
-                  {funds.map((fund) => <option key={fund.id} value={fund.id}>{fund.name}</option>)}
-                </select>
-              </label>
-              <Field label="Valor desejado" name="target_amount" type="number" min="0.01" step="0.01" required />
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                Prioridade no fundo
-                <select
-                  key={`${selectedGoalFund?.id ?? "no-fund"}-${selectedGoalFund?.goals.length ?? 0}`}
-                  name="priority"
-                  required
-                  className={inputClass}
-                  defaultValue={selectedGoalFund ? selectedGoalFund.goals.length + 1 : ""}
-                >
-                  {Array.from({ length: (selectedGoalFund?.goals.length ?? 0) + 1 }, (_, index) => (
-                    <option key={index + 1} value={index + 1}>{index + 1}ª prioridade</option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                Imagem da meta
-                <input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={inputClass} />
-                <span className="text-xs font-normal text-slate-500">JPEG, PNG, WebP ou GIF; até 5 MB.</span>
-              </label>
-              <button className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 sm:col-span-2">Criar meta</button>
-            </form>
-          )}
-        </Card>
-      </section>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <PageIntro title="Fundos e metas" subtitle="Organize saldos, depósitos e objetivos de compra." />
+        {funds.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingGoalId(null);
+              setIsGoalFormOpen(true);
+            }}
+            className="self-start rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 sm:self-auto"
+          >
+            <Plus size={16} className="mr-1 inline" />
+            Nova meta
+          </button>
+        )}
+      </div>
+      {funds.length === 0 && <EmptyState message="Crie um fundo antes de cadastrar uma meta." />}
 
-      {funds.length === 0 ? <EmptyState message="Nenhum fundo cadastrado." /> : (
+      {funds.length > 0 && (
         <section className="grid gap-5 xl:grid-cols-2">
           {funds.map((fund) => (
             <Card key={fund.id} title={fund.name}>
@@ -2480,7 +2676,10 @@ function FundsPage({
                           <div className="flex shrink-0 flex-col items-end gap-2">
                             <button
                               type="button"
-                              onClick={() => setEditingGoalId(editingGoalId === goal.id ? null : goal.id)}
+                              onClick={() => {
+                                setEditingGoalId(goal.id);
+                                setIsGoalFormOpen(true);
+                              }}
                               aria-label={`Editar meta ${goal.name}`}
                               className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
                             >
@@ -2492,35 +2691,6 @@ function FundsPage({
                             </button>
                           </div>
                         </div>
-                        {editingGoalId === goal.id && (
-                          <form
-                            onSubmit={(event) => {
-                              void onUpdateGoal(event, goal).then((updated) => {
-                                if (updated) setEditingGoalId(null);
-                              });
-                            }}
-                            encType="multipart/form-data"
-                            className="mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2"
-                          >
-                            <Field label="Nome da meta" name="name" defaultValue={goal.name} required maxLength={255} />
-                            <Field label="Valor desejado" name="target_amount" type="number" min="0.01" step="0.01" defaultValue={goal.target_amount} required />
-                            <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                              Prioridade no fundo
-                              <select name="priority" defaultValue={goal.priority} className={inputClass}>
-                                {fund.goals.map((_, index) => (
-                                  <option key={index + 1} value={index + 1}>{index + 1}ª prioridade</option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="grid gap-1.5 text-sm font-medium text-slate-700">
-                              Nova imagem (opcional)
-                              <input name="image" type="file" accept="image/jpeg,image/png,image/webp,image/gif" className={inputClass} />
-                            </label>
-                            <button className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 sm:col-span-2">
-                              Salvar alterações
-                            </button>
-                          </form>
-                        )}
                         <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
                           <div className="h-full rounded-full bg-emerald-500" style={{ width: `${progress}%` }} />
                         </div>
@@ -2545,6 +2715,158 @@ function FundsPage({
             </Card>
           ))}
         </section>
+      )}
+      {isGoalFormOpen && (editingGoalId === null || editingGoal) && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+          onMouseDown={(event) => {
+            if (!isSavingGoal && event.target === event.currentTarget) closeGoalForm();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="goal-form-title"
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xl sm:p-6"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="goal-form-title" className="font-bold">
+                  {editingGoal ? "Editar meta" : "Criar meta"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {editingGoal
+                    ? "Atualize os dados da meta. A nova imagem é opcional."
+                    : "Cada meta acompanha depósitos e resgates próprios."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeGoalForm}
+                disabled={isSavingGoal}
+                aria-label="Fechar formulário da meta"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
+            <form
+              key={editingGoal?.id ?? "new-goal"}
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (isSavingGoal) return;
+                setIsSavingGoal(true);
+                try {
+                  const saved = editingGoal
+                    ? await onUpdateGoal(event, editingGoal)
+                    : await onCreateGoal(event);
+                  if (saved) closeGoalForm();
+                } finally {
+                  setIsSavingGoal(false);
+                }
+              }}
+              encType="multipart/form-data"
+              className="grid gap-4 sm:grid-cols-2"
+            >
+              <Field
+                label="Nome da meta"
+                name="name"
+                defaultValue={editingGoal?.name}
+                required
+                maxLength={255}
+                disabled={isSavingGoal}
+                autoFocus
+              />
+              {!editingGoal && (
+                <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                  Fundo
+                  <select
+                    name="balance_account_id"
+                    required
+                    className={inputClass}
+                    value={selectedGoalFund?.id ?? ""}
+                    onChange={(event) => setGoalFundId(Number(event.target.value))}
+                    disabled={isSavingGoal}
+                  >
+                    {funds.map((fund) => (
+                      <option key={fund.id} value={fund.id}>{fund.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <Field
+                label="Valor desejado"
+                name="target_amount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                defaultValue={editingGoal?.target_amount}
+                required
+                disabled={isSavingGoal}
+              />
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                Prioridade no fundo
+                <select
+                  key={editingGoal
+                    ? `${editingGoalFund?.id ?? "no-fund"}-${editingGoalFund?.goals.length ?? 0}`
+                    : `${selectedGoalFund?.id ?? "no-fund"}-${selectedGoalFund?.goals.length ?? 0}`}
+                  name="priority"
+                  required
+                  className={inputClass}
+                  defaultValue={editingGoal?.priority ?? (selectedGoalFund ? selectedGoalFund.goals.length + 1 : "")}
+                  disabled={isSavingGoal}
+                >
+                  {(editingGoalFund?.goals ?? selectedGoalFund?.goals ?? []).map((_, index) => (
+                    <option key={index + 1} value={index + 1}>{index + 1}ª prioridade</option>
+                  ))}
+                  {!editingGoal && (
+                    <option value={(selectedGoalFund?.goals.length ?? 0) + 1}>
+                      {(selectedGoalFund?.goals.length ?? 0) + 1}ª prioridade
+                    </option>
+                  )}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium text-slate-700">
+                {editingGoal ? "Nova imagem (opcional)" : "Imagem da meta"}
+                <input
+                  name="image"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className={inputClass}
+                  disabled={isSavingGoal}
+                />
+                {!editingGoal && (
+                  <span className="text-xs font-normal text-slate-500">
+                    JPEG, PNG, WebP ou GIF; até 5 MB.
+                  </span>
+                )}
+              </label>
+              <div className="flex items-end gap-2 sm:col-span-2">
+                <button
+                  disabled={isSavingGoal}
+                  className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {isSavingGoal ? (
+                    <RefreshCw size={16} className="mr-1 inline animate-spin" aria-hidden="true" />
+                  ) : editingGoal ? (
+                    <Pencil size={16} className="mr-1 inline" />
+                  ) : (
+                    <Plus size={16} className="mr-1 inline" />
+                  )}
+                  {isSavingGoal ? "Salvando..." : editingGoal ? "Salvar alterações" : "Criar meta"}
+                </button>
+                <button
+                  type="button"
+                  onClick={closeGoalForm}
+                  disabled={isSavingGoal}
+                  className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  Fechar
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
       <p className="text-sm text-slate-500">{activeGoals.length} meta(s) ativa(s).</p>
     </>
@@ -2721,19 +3043,68 @@ function EmptyState({
   );
 }
 
-function Notice({
+function PopupDialog({
   tone,
+  title,
   message,
   onDismiss,
+  onConfirm,
 }: {
-  tone: "error" | "success";
+  tone: "error" | "success" | "confirm";
+  title: string;
   message: string;
   onDismiss: () => void;
+  onConfirm?: () => void;
 }) {
+  const Icon = tone === "success" ? CircleCheck : tone === "error" ? CircleX : ShieldCheck;
+  const iconColor = tone === "success"
+    ? "bg-emerald-100 text-emerald-600"
+    : tone === "error"
+      ? "bg-red-100 text-red-600"
+      : "bg-blue-100 text-blue-600";
+
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={`flex items-start justify-between gap-4 rounded-xl px-4 py-3 text-sm ${tone === "error" ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`}>
-      <span>{message}</span>
-      <button type="button" aria-label="Fechar aviso" onClick={onDismiss} className="font-bold">×</button>
+    <div className="popup-overlay fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4">
+      <section
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="popup-dialog-title"
+        aria-describedby="popup-dialog-message"
+        className="popup-dialog w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-2xl dark:bg-slate-800"
+      >
+        <div
+          className={`mx-auto mb-4 flex size-20 items-center justify-center rounded-full ${iconColor} ${
+            tone === "confirm" ? "" : "popup-feedback-icon"
+          }`}
+        >
+          <Icon size={44} aria-hidden="true" />
+        </div>
+        <h2 id="popup-dialog-title" className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          {title}
+        </h2>
+        <p id="popup-dialog-message" className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
+          {message}
+        </p>
+        <div className="mt-6 flex justify-center gap-3">
+          {tone === "confirm" && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Cancelar
+            </button>
+          )}
+          <button
+            type="button"
+            autoFocus
+            onClick={tone === "confirm" ? onConfirm : onDismiss}
+            className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            {tone === "confirm" ? "Confirmar" : "OK"}
+          </button>
+        </div>
+      </section>
     </div>
   );
 }
