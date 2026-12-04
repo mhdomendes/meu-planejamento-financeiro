@@ -2414,7 +2414,7 @@ function ExpensesPage({
                 ) : (
                   <Plus size={16} className="mr-1 inline" />
                 )}
-                {isSavingExpense ? "Salvando..." : editingExpense ? "Salvar edição" : "Adicionar"}
+                {isSavingExpense ? "Salvando..." : editingExpense ? "Salvar" : "Adicionar"}
               </button>
               <button
                 type="button"
