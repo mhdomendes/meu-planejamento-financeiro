@@ -473,11 +473,12 @@ function App() {
           }),
         },
       );
-      setExpenses((current) =>
-        editingExpense
-          ? current.map((item) => item.id === result.data.id ? result.data : item)
-          : [result.data, ...current],
-      );
+      if (editingExpense) {
+        const expensesResult = await apiRequest<Expense[]>(`/expenses?month=${month}`);
+        setExpenses(expensesResult.data);
+      } else {
+        setExpenses((current) => [result.data, ...current]);
+      }
       if (!editingExpense) form.reset();
       setNotice(editingExpense ? "Despesa atualizada." : "Despesa cadastrada.");
       return true;
@@ -2204,9 +2205,7 @@ function ExpensesPage({
   const [expenseSearch, setExpenseSearch] = useState("");
   const filteredExpenses = useMemo(() => {
     const query = expenseSearch.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    if (!query) return expenses;
-
-    return expenses.filter((expense) => {
+    const matches = query ? expenses.filter((expense) => {
       const amount = Number(expense.amount);
       const searchableFields = [
         expense.description,
@@ -2220,6 +2219,20 @@ function ExpensesPage({
       return searchableFields.some((field) =>
         field.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(query),
       );
+    }) : expenses;
+
+    return [...matches].sort((left, right) => {
+      const paymentOrder = {
+        credit_card: 0,
+        pix: 1,
+      };
+      const paymentDifference = paymentOrder[left.payment_method] - paymentOrder[right.payment_method];
+      if (paymentDifference !== 0) return paymentDifference;
+
+      const categoryDifference = left.category.localeCompare(right.category, "pt-BR", { sensitivity: "base" });
+      if (categoryDifference !== 0) return categoryDifference;
+
+      return new Date(right.created_at).getTime() - new Date(left.created_at).getTime();
     });
   }, [expenseSearch, expenses]);
   const availableCategories = plan

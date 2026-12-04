@@ -33,7 +33,11 @@ class ExpenseController extends Controller
 
         $expenses = $plan->expenses()
             ->with(['category', 'monthlyPlan', 'recurringExpense'])
-            ->latest()
+            ->join('categories', 'categories.id', '=', 'expenses.category_id')
+            ->orderByRaw("CASE WHEN expenses.payment_method = 'credit_card' THEN 0 ELSE 1 END")
+            ->orderBy('categories.name')
+            ->orderByDesc('expenses.created_at')
+            ->select('expenses.*')
             ->get();
 
         return response()->json([

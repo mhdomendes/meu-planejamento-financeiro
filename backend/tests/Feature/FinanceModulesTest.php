@@ -75,6 +75,52 @@ class FinanceModulesTest extends TestCase
         $this->assertDatabaseMissing('expenses', ['id' => $expenseId]);
     }
 
+    public function test_it_lists_expenses_by_payment_method_then_category(): void
+    {
+        app(MonthlyPlanService::class)->create('2026-11-01', 4500, 500);
+        $essential = Category::query()->where('name', 'Despesas essenciais')->firstOrFail();
+        $lifestyle = Category::query()->where('name', 'Estilo de vida')->firstOrFail();
+
+        $this->postJson('/api/expenses', [
+            'month' => '2026-11-01',
+            'category_id' => $lifestyle->id,
+            'description' => 'PIX estilo',
+            'amount' => 10,
+            'payment_method' => 'pix',
+        ])->assertCreated();
+
+        $this->postJson('/api/expenses', [
+            'month' => '2026-11-01',
+            'category_id' => $essential->id,
+            'description' => 'Cartão essencial',
+            'amount' => 20,
+            'payment_method' => 'credit_card',
+        ])->assertCreated();
+
+        $this->postJson('/api/expenses', [
+            'month' => '2026-11-01',
+            'category_id' => $essential->id,
+            'description' => 'PIX essencial',
+            'amount' => 30,
+            'payment_method' => 'pix',
+        ])->assertCreated();
+
+        $this->postJson('/api/expenses', [
+            'month' => '2026-11-01',
+            'category_id' => $lifestyle->id,
+            'description' => 'Cartão estilo',
+            'amount' => 40,
+            'payment_method' => 'credit_card',
+        ])->assertCreated();
+
+        $response = $this->getJson('/api/expenses?month=2026-11-01')->assertOk();
+
+        $this->assertSame(
+            ['Cartão essencial', 'Cartão estilo', 'PIX essencial', 'PIX estilo'],
+            array_column($response->json('data'), 'description'),
+        );
+    }
+
     public function test_it_creates_lists_updates_and_deletes_investments(): void
     {
         Storage::fake('public');
