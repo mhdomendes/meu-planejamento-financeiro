@@ -25,6 +25,7 @@ import {
   Plus,
   Receipt,
   ReceiptText,
+  Search,
   ShoppingBag,
   ShoppingCart,
   Settings,
@@ -2044,8 +2045,29 @@ function ExpensesPage({
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [recurrenceType, setRecurrenceType] = useState<Expense["recurrence_type"]>("none");
   const [updatingPaidIds, setUpdatingPaidIds] = useState<Set<number>>(() => new Set());
+  const [expenseSearch, setExpenseSearch] = useState("");
   const expenseFormRef = useRef<HTMLFormElement>(null);
   const expenseCardRef = useRef<HTMLDivElement>(null);
+  const filteredExpenses = useMemo(() => {
+    const query = expenseSearch.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (!query) return expenses;
+
+    return expenses.filter((expense) => {
+      const amount = Number(expense.amount);
+      const searchableFields = [
+        expense.description,
+        expense.date,
+        new Date(`${expense.date}T12:00:00`).toLocaleDateString("pt-BR"),
+        currency(amount),
+        amount.toFixed(2),
+        amount.toFixed(2).replace(".", ","),
+      ];
+
+      return searchableFields.some((field) =>
+        field.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(query),
+      );
+    });
+  }, [expenseSearch, expenses]);
   const availableCategories = plan
     ? categories.filter((category) => plan.budgets.some((budget) => budget.category === category.name))
     : [];
@@ -2195,9 +2217,29 @@ function ExpensesPage({
         </div>
       )}
 
-      <Card title="Despesas do mês" subtitle={`${expenses.length} lançamento(s)`}>
+      <Card
+        title="Despesas do mês"
+        subtitle={
+          expenseSearch.trim()
+            ? `${filteredExpenses.length} de ${expenses.length} lançamento(s)`
+            : `${expenses.length} lançamento(s)`
+        }
+      >
+        <label className="relative mb-4 block">
+          <Search size={18} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={expenseSearch}
+            onChange={(event) => setExpenseSearch(event.target.value)}
+            placeholder="Pesquisar por descrição, data ou valor"
+            aria-label="Pesquisar despesas por descrição, data ou valor"
+            className={`${inputClass} pl-10`}
+          />
+        </label>
         {loading ? <EmptyState message="Carregando despesas..." /> : expenses.length === 0 ? (
           <EmptyState message="Nenhuma despesa cadastrada para este mês." />
+        ) : filteredExpenses.length === 0 ? (
+          <EmptyState message="Nenhuma despesa encontrada para esta pesquisa." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[800px] text-left text-sm">
@@ -2215,7 +2257,7 @@ function ExpensesPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {expenses.map((expense) => {
+                {filteredExpenses.map((expense) => {
                   const Icon = expenseIconFor(expense);
 
                   return (
