@@ -299,24 +299,6 @@ Consulte [backend/routes/api.php](backend/routes/api.php) para a lista completa 
 
 ---
 
-## Observações
-
-- Dados financeiros armazenados em bancos locais ou Docker podem conter informações sensíveis.
-- Não use senhas reais em arquivos versionados.
-- Mantenha backups regulares e fora do dispositivo principal.
-- O projeto está configurado para uso local; antes de publicar, revise autenticação, CORS, variáveis de ambiente e exposição dos serviços.
-
----
-
-## Contribuindo
-
-1. Faça um fork do projeto.
-2. Crie uma branch para sua alteração.
-3. Execute lint, build e testes antes de enviar.
-4. Abra um Pull Request descrevendo claramente o que foi alterado.
-
----
-
 ## Licença
 
 Nenhuma licença foi definida neste projeto. Entre em contato com o autor antes de reutilizar ou redistribuir o código.
